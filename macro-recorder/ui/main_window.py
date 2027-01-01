@@ -273,6 +273,7 @@ class MainWindow(QMainWindow):
             return
         self._countdown_remaining = self.record_countdown
         self.status.setText(f"准备录制：{self._countdown_remaining}")
+        self.countdown_overlay.show_countdown(self._countdown_remaining)
         self._refresh()
         self._countdown_timer.start(1000)
 
@@ -286,9 +287,11 @@ class MainWindow(QMainWindow):
             self._begin_recording()
             return
         self.status.setText(f"准备录制：{self._countdown_remaining}")
+        self.countdown_overlay.show_countdown(self._countdown_remaining)
 
     def cancel_record_countdown(self):
         self._countdown_timer.stop()
+        self.countdown_overlay.hide_overlay()
         self._pending = False
         self._countdown_remaining = 0
         self.status.setText("已取消录制")
@@ -298,6 +301,7 @@ class MainWindow(QMainWindow):
         if not self._pending or self.recorder.recording:
             return
         self._pending = False
+        self.countdown_overlay.hide_overlay()
         self.recorder.start(self.record_mode)
         status = self._recording_text()
         if self.recorder._windows_fallback:
@@ -310,6 +314,7 @@ class MainWindow(QMainWindow):
 
     def stop_recording(self):
         self._countdown_timer.stop()
+        self.countdown_overlay.hide_overlay()
         self._pending = False
         self.recorder.stop()
         self.status.setText(f"录制结束，共 {len(self.events)} 个操作")
@@ -317,6 +322,7 @@ class MainWindow(QMainWindow):
 
     def stop_all(self):
         self._countdown_timer.stop()
+        self.countdown_overlay.hide_overlay()
         self._pending = False
         self.recorder.stop()
         self.player.stop()
@@ -502,6 +508,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._countdown_timer.stop()
+        self.countdown_overlay.hide_overlay()
         self._pending = False
         self._remove_hotkeys()
         self.recorder.stop()
