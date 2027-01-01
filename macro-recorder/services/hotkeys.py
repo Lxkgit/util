@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import os
-from threading import Event, Thread
-
 from pynput import keyboard
 
 
@@ -10,8 +7,6 @@ class HotkeyService:
     def __init__(self, on_action):
         self.on_action = on_action
         self.listener = None
-        self._poll_thread = None
-        self._poll_stop = None
 
     @staticmethod
     def normalize(value: str) -> str:
@@ -33,8 +28,7 @@ class HotkeyService:
 
     @classmethod
     def to_pynput(cls, value: str) -> str:
-        normalized = cls.normalize(value)
-        parts = normalized.split("+")
+        parts = cls.normalize(value).split("+")
         special = {
             "ctrl", "shift", "alt", "cmd", "enter", "esc", "space", "tab",
             "backspace", "delete", "insert", "home", "end", "page_up", "page_down",
@@ -54,38 +48,6 @@ class HotkeyService:
             f"<{part}>" if is_special(part) else part for part in parts
         )
 
-    @staticmethod
-    def _parse_windows_key(value: str):
-        parts = HotkeyService.normalize(value).split("+")
-        modifier_vk = {
-            "ctrl": (0x11, 0xA2, 0xA3),
-            "shift": (0x10, 0xA0, 0xA1),
-            "alt": (0x12, 0xA4, 0xA5),
-            "cmd": (0x5B, 0x5C),
-        }
-        modifiers = set()
-        for part in parts[:-1]:
-            if part not in modifier_vk:
-                raise ValueError(f"不支持的快捷键修饰键：{part}")
-            modifiers.update(modifier_vk[part])
-
-        key = parts[-1]
-        if len(key) == 1 and key.isalnum():
-            vk = ord(key.upper())
-        elif key.startswith("f") and key[1:].isdigit() and 1 <= int(key[1:]) <= 24:
-            vk = 0x70 + int(key[1:]) - 1
-        else:
-            vk = {
-                "space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B,
-                "backspace": 0x08, "delete": 0x2E, "insert": 0x2D,
-                "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22,
-                "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
-                "print_screen": 0x2C, "caps_lock": 0x14,
-            }.get(key)
-        if vk is None:
-            raise ValueError(f"不支持的 Windows 快捷键：{value}")
-        return vk, modifiers
-
     def install(
         self,
         record_start: str,
@@ -95,24 +57,6 @@ class HotkeyService:
         stop_playback: str,
     ):
         self.stop()
-        actions = [
-            (record_start, "record_toggle"),
-            (record_stop, "record_stop"),
-            (play_pause, "play_pause"),
-            (stop_playback, "stop_playback"),
-        ]
-
-        if os.name == "nt":
-            self._poll_stop = Event()
-            self._poll_thread = Thread(
-                target=self._windows_poll_main,
-                args=(actions, self._poll_stop),
-                daemon=True,
-                name="windows-global-hotkey-poll",
-            )
-            self._poll_thread.start()
-            return
-
         hotkeys = {
             self._spec(record_start): lambda: self.on_action("record_toggle"),
             self._spec(record_stop): lambda: self.on_action("record_stop"),
@@ -121,40 +65,6 @@ class HotkeyService:
         }
         self.listener = keyboard.GlobalHotKeys(hotkeys, suppress=False)
         self.listener.start()
-
-    def _windows_poll_main(self, actions, stop_event: Event):
-        import ctypes
-
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-        user32.GetAsyncKeyState.restype = ctypes.c_short
-
-        parsed = [(self._parse_windows_key(key), action) for key, action in actions]
-        was_down = [False] * len(parsed)
-        all_modifier_vks = (0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C)
-
-        while not stop_event.is_set():
-            for index, ((key_vk, modifiers), action) in enumerate(parsed):
-                key_down = bool(user32.GetAsyncKeyState(key_vk) & 0x8000)
-                modifiers_down = all(
-                    any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in group)
-                    for group in self._modifier_groups(modifiers)
-                )
-                configured = set(modifiers)
-                extra_down = any(
-                    user32.GetAsyncKeyState(vk) & 0x8000
-                    for vk in all_modifier_vks if vk not in configured
-                )
-                down = key_down and modifiers_down and not extra_down
-                if down and not was_down[index]:
-                    self.on_action(action)
-                was_down[index] = down
-            stop_event.wait(0.01)
-
-    @staticmethod
-    def _modifier_groups(modifiers):
-        groups = ((0xA2, 0xA3), (0xA0, 0xA1), (0xA4, 0xA5), (0x5B, 0x5C))
-        return tuple(group for group in groups if any(vk in modifiers for vk in group))
 
     def ignored_keys(self, *shortcuts: str) -> set[str]:
         """只排除单键控制快捷键，组合键中的修饰键仍允许被录制。"""
@@ -169,13 +79,6 @@ class HotkeyService:
         return self.to_pynput(value)
 
     def stop(self):
-        if self._poll_stop is not None:
-            self._poll_stop.set()
-        if self._poll_thread is not None:
-            self._poll_thread.join(timeout=1.0)
-        self._poll_thread = None
-        self._poll_stop = None
-
         listener = self.listener
         self.listener = None
         if listener:
