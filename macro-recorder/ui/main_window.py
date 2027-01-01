@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.countdown_overlay = CountdownOverlay()
+        self.countdown_overlay = CountdownOverlay()
         self.setWindowTitle("键盘鼠标宏录制器")
         self.resize(1000, 720)
         self.events = []
