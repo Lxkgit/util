@@ -4,7 +4,8 @@ import os
 
 from PySide6.QtCore import QSettings, QTimer, Signal, Qt
 from PySide6.QtWidgets import (
-    QApplication,\n    QFileDialog,
+    QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
