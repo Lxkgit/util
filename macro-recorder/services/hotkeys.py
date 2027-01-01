@@ -14,7 +14,8 @@ class HotkeyService:
         self._native_thread = None
         self._native_thread_id = 0
         self._native_ready = Event()
-        self._native_error = None\n        self._poll_thread = None\n        self._poll_stop = None
+        self._native_error = None
+        self._poll_thread = None\n        self._poll_stop = None
 
     @staticmethod
     def normalize(value: str) -> str:
