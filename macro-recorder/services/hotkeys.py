@@ -14,7 +14,7 @@ class HotkeyService:
         self._native_thread = None
         self._native_thread_id = 0
         self._native_ready = Event()
-        self._native_error = None
+        self._native_error = None\n        self._poll_thread = None\n        self._poll_stop = None
 
     @staticmethod
     def normalize(value: str) -> str:
@@ -89,26 +89,17 @@ class HotkeyService:
             (stop_playback, "stop_playback"),
         ]
 
-        # Windows 使用系统级 RegisterHotKey，避免依赖 pynput 的键盘钩子。
         if os.name == "nt":
-            try:
-                registrations = [(self._windows_hotkey(key), action) for key, action in actions]
-                self._native_error = None
-                self._native_ready.clear()
-                self._native_thread = Thread(
-                    target=self._windows_hotkey_main,
-                    args=(registrations,),
-                    daemon=True,
-                    name="windows-global-hotkeys",
-                )
-                self._native_thread.start()
-                if self._native_ready.wait(3.0) and self._native_error is None:
-                    return
-                self._stop_native()
-            except Exception as exc:
-                self._native_error = str(exc)
+            self._poll_stop = Event()
+            self._poll_thread = Thread(
+                target=self._windows_poll_main,
+                args=(actions,),
+                daemon=True,
+                name="windows-global-hotkey-poll",
+            )
+            self._poll_thread.start()
+            return
 
-        # 非 Windows 或原生快捷键注册失败时，回退到 pynput。
         hotkeys = {
             self._spec(record_start): lambda: self.on_action("record_toggle"),
             self._spec(record_stop): lambda: self.on_action("record_stop"),
@@ -118,71 +109,74 @@ class HotkeyService:
         self.listener = keyboard.GlobalHotKeys(hotkeys, suppress=False)
         self.listener.start()
 
-    def _windows_hotkey_main(self, registrations):
+    @staticmethod
+    def _parse_windows_key(value: str):
+        parts = HotkeyService.normalize(value).split("+")
+        modifier_vk = {"ctrl": 0x11, "shift": 0x10, "alt": 0x12, "cmd": 0x5B}
+        modifiers = {modifier_vk[p] for p in parts[:-1] if p in modifier_vk}
+        key = parts[-1]
+        if len(key) == 1 and key.isalnum():
+            vk = ord(key.upper())
+        elif key.startswith("f") and key[1:].isdigit() and 1 <= int(key[1:]) <= 24:
+            vk = 0x70 + int(key[1:]) - 1
+        else:
+            vk = {
+                "space": 0x20, "tab": 0x09, "enter": 0x0D, "esc": 0x1B,
+                "backspace": 0x08, "delete": 0x2E, "insert": 0x2D,
+                "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22,
+                "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+            }.get(key)
+        if vk is None:
+            raise ValueError(f"不支持的 Windows 快捷键：{value}")
+        return vk, modifiers
+
+    def _windows_poll_main(self, actions):
+        import ctypes
+        import time
+
         user32 = ctypes.WinDLL("user32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        get_thread_id = kernel32.GetCurrentThreadId
-        get_thread_id.restype = ctypes.c_uint32
-        self._native_thread_id = int(get_thread_id())
+        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        user32.GetAsyncKeyState.restype = ctypes.c_short
+        parsed = [(self._parse_windows_key(key), action) for key, action in actions]
+        was_down = [False] * len(parsed)
 
-        class POINT(ctypes.Structure):
-            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-        class MSG(ctypes.Structure):
-            _fields_ = [
-                ("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint32),
-                ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_ssize_t),
-                ("time", ctypes.c_uint32), ("pt", POINT),
-            ]
-
-        user32.RegisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
-        user32.RegisterHotKey.restype = ctypes.c_bool
-        user32.UnregisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        user32.UnregisterHotKey.restype = ctypes.c_bool
-        user32.GetMessageW.argtypes = [ctypes.POINTER(MSG), ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
-        user32.GetMessageW.restype = ctypes.c_int
-
-        registered = []
-        try:
-            for hotkey_id, (spec, action) in enumerate(registrations, start=1):
-                modifiers, vk = spec
-                if not user32.RegisterHotKey(None, hotkey_id, modifiers, vk):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                registered.append(hotkey_id)
-            self._native_ready.set()
-            msg = MSG()
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == 0x0312:
-                    index = int(msg.wParam) - 1
-                    if 0 <= index < len(registrations):
-                        self.on_action(registrations[index][1])
-        except Exception as exc:
-            self._native_error = str(exc)
-            self._native_ready.set()
-        finally:
-            for hotkey_id in registered:
-                user32.UnregisterHotKey(None, hotkey_id)
-
-    def _stop_native(self):
-        thread = self._native_thread
-        if thread is None:
-            return
-        if self._native_thread_id:
-            try:
-                user32 = ctypes.WinDLL("user32", use_last_error=True)
-                user32.PostThreadMessageW(
-                    self._native_thread_id, 0x0012, 0, 0
+        while not self._poll_stop.is_set():
+            for index, ((key_vk, modifiers), action) in enumerate(parsed):
+                key_down = bool(user32.GetAsyncKeyState(key_vk) & 0x8000)
+                modifiers_down = all(
+                    bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                    for vk in modifiers
                 )
-            except Exception:
-                pass
-        thread.join(timeout=1.5)
-        if not thread.is_alive():
-            self._native_thread = None
-            self._native_thread_id = 0
-            self._native_ready.clear()
+                # 不允许多按未配置的修饰键，避免误触发。
+                modifier_vks = (0x11, 0x10, 0x12, 0x5B, 0x5C)
+                extra_down = any(
+                    bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                    for vk in modifier_vks if vk not in modifiers
+                )
+                down = key_down and modifiers_down and not extra_down
+                if down and not was_down[index]:
+                    self.on_action(action)
+                was_down[index] = down
+            self._poll_stop.wait(0.01)
 
-    def stop(self):
-        self._stop_native()
+    def ignored_keys(self, *shortcuts: str) -> set[str]:
+        """只排除单键控制快捷键，组合键中的修饰键仍允许被录制。"""
+        keys = set()
+        for shortcut in shortcuts:
+            parts = [part for part in self.normalize(shortcut).split("+") if part]
+            if len(parts) == 1:
+                keys.add(parts[0])
+        return keys
+
+    def _spec(self, value: str) -> str:
+        return self.to_pynput(value)    def stop(self):
+        if self._poll_stop is not None:
+            self._poll_stop.set()
+        if self._poll_thread is not None:
+            self._poll_thread.join(timeout=1.0)
+        self._poll_thread = None
+        self._poll_stop = None
+
         listener = self.listener
         self.listener = None
         if listener:
