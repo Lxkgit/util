@@ -26,7 +26,11 @@ class HotkeyService:
             part = part.strip().lower()
             if part:
                 parts.append(mapping.get(part, part))
-        return "+".join(parts)
+
+        modifier_order = ("ctrl", "shift", "alt", "cmd")
+        modifiers = [name for name in modifier_order if name in parts]
+        keys = [name for name in parts if name not in modifier_order]
+        return "+".join(modifiers + keys)
 
     @classmethod
     def to_pynput(cls, value: str) -> str:
@@ -35,12 +39,18 @@ class HotkeyService:
         special = {
             "ctrl", "shift", "alt", "cmd", "enter", "esc", "space", "tab",
             "backspace", "delete", "insert", "home", "end", "page_up", "page_down",
-            "up", "down", "left", "right",
+            "up", "down", "left", "right", "caps_lock", "print_screen",
+            "num_lock", "scroll_lock", "menu",
         }
+        def is_special(part: str) -> bool:
+            return part in special or (
+                part.startswith("f") and part[1:].isdigit() and 1 <= int(part[1:]) <= 24
+            )
+
         if len(parts) == 1:
-            return f"<{parts[0]}>" if parts[0] in special or parts[0].startswith("f") else parts[0]
+            return f"<{parts[0]}>" if is_special(parts[0]) else parts[0]
         return "+".join(
-            f"<{part}>" if part in special or part.startswith("f") else part
+            f"<{part}>" if is_special(part) else part
             for part in parts
         )
 
