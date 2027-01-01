@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QSettings, QTimer, Signal
+from PySide6.QtCore import QSettings, QTimer, Signal, Qt
 from PySide6.QtWidgets import (
-    QFileDialog,
+    QApplication,\n    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -23,6 +23,41 @@ from core.player import MacroPlayer
 from recording.recorder import MacroRecorder
 from services.hotkeys import HotkeyService
 from ui.settings_dialog import SettingsDialog
+
+
+class CountdownOverlay(QWidget):
+    def __init__(self):
+        super().__init__(
+            None,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.label = QLabel(self)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setStyleSheet(
+            "QLabel{color:white;background:rgba(20,24,32,225);"
+            "border:2px solid #409eff;border-radius:14px;"
+            "font-size:30px;font-weight:700;padding:22px 38px;}"
+        )
+        self.label.setMinimumWidth(320)
+        self.label.setMinimumHeight(100)
+        self.resize(360, 120)
+
+    def show_countdown(self, seconds: int):
+        self.label.setText(f"即将开始录制\\n{seconds}")
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            self.move(area.center().x() - self.width() // 2, area.top() + 90)
+        self.show()
+        self.raise_()
+
+    def hide_overlay(self):
+        self.hide()
 
 
 class MainWindow(QMainWindow):
