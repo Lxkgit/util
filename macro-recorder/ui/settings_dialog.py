@@ -1,5 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
+from services.hotkeys import HotkeyService
+
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -173,7 +175,7 @@ class SettingsDialog(QDialog):
 
         normalized = {}
         for name, value in values.items():
-            key = value.lower().replace(" ", "")
+            key = HotkeyService.normalize(value)
             if key in normalized:
                 QMessageBox.warning(self, "设置失败", f"{name}与{normalized[key]}不能使用相同快捷键。")
                 return
