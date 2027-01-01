@@ -263,7 +263,10 @@ class MainWindow(QMainWindow):
             return
         self._pending = False
         self.recorder.start(self.record_mode)
-        self.status.setText(self._recording_text())
+        status = self._recording_text()
+        if self.recorder._windows_fallback:
+            status += "（备用监听）"
+        self.status.setText(status)
         self._refresh()
 
     def _recording_text(self):
