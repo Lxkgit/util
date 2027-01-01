@@ -93,11 +93,14 @@ class MacroRecorder:
         )
         self._input_worker.start()
 
+        self._windows_fallback = False
         if self._windows:
             self._start_windows_hook()
             if not self._windows_hook_ready.wait(timeout=3.0):
                 self._stop_windows_hook_thread()
                 self._windows_fallback = True
+                if not self._windows_hook_error:
+                    self._windows_hook_error = "Windows Hook 启动超时，已切换备用监听"
                 self._start_pynput_listeners()
         else:
             self._start_pynput_listeners()
