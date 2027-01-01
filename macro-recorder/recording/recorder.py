@@ -42,6 +42,7 @@ class MacroRecorder:
         self.move_interval = 0.02
         self.move_distance = 2
         self._windows = sys.platform.startswith("win")
+        self._windows_fallback = False
 
         self._diagnostics = {
             "keyboard_hook": 0,
@@ -94,7 +95,15 @@ class MacroRecorder:
 
         if self._windows:
             self._start_windows_hook()
-        elif self.mode in {"all", "keyboard"}:
+            if not self._windows_hook_ready.wait(timeout=3.0):
+                self._stop_windows_hook_thread()
+                self._windows_fallback = True
+                self._start_pynput_listeners()
+        else:
+            self._start_pynput_listeners()
+
+    def _start_pynput_listeners(self):
+        if self.mode in {"all", "keyboard"}:
             self._keyboard_listener = keyboard.Listener(
                 on_press=self._on_key_press,
                 on_release=self._on_key_release,
@@ -103,7 +112,7 @@ class MacroRecorder:
             self._keyboard_listener.daemon = True
             self._keyboard_listener.start()
 
-        if not self._windows and self.mode in {"all", "mouse"}:
+        if self.mode in {"all", "mouse"}:
             self._mouse_listener = mouse.Listener(
                 on_move=self._on_move,
                 on_click=self._on_click,
@@ -112,6 +121,30 @@ class MacroRecorder:
             )
             self._mouse_listener.daemon = True
             self._mouse_listener.start()
+
+    def _stop_windows_hook_thread(self):
+        thread = self._windows_hook_thread
+        if not thread:
+            return
+        try:
+            if self._windows_hook_thread_id:
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                post = user32.PostThreadMessageW
+                post.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_ssize_t]
+                post.restype = ctypes.c_bool
+                post(self._windows_hook_thread_id, 0x0012, 0, 0)
+        except Exception as exc:
+            self._windows_hook_error = f"停止 Windows Hook 失败: {exc}"
+        try:
+            thread.join(timeout=1.5)
+        except RuntimeError:
+            pass
+        if not thread.is_alive():
+            self._windows_hook_thread = None
+            self._windows_hook_thread_id = 0
+            self._windows_keyboard_hook = None
+            self._windows_mouse_hook = None
+            self._windows_hook_ready.clear()
 
     def pause(self):
         with self._lock:
@@ -147,30 +180,7 @@ class MacroRecorder:
             self._last_move_pos = None
 
         if self._windows_hook_thread:
-            try:
-                user32 = ctypes.WinDLL("user32", use_last_error=True)
-                if self._windows_hook_thread_id:
-                    post_thread_message = user32.PostThreadMessageW
-                    post_thread_message.argtypes = [
-                        ctypes.c_uint32,
-                        ctypes.c_uint32,
-                        ctypes.c_size_t,
-                        ctypes.c_ssize_t,
-                    ]
-                    post_thread_message.restype = ctypes.c_bool
-                    post_thread_message(self._windows_hook_thread_id, 0x0012, 0, 0)
-            except Exception as exc:
-                self._windows_hook_error = f"停止 Windows Hook 失败: {exc}"
-
-            try:
-                self._windows_hook_thread.join(timeout=1.5)
-            except RuntimeError:
-                pass
-            self._windows_hook_thread = None
-            self._windows_hook_thread_id = 0
-            self._windows_keyboard_hook = None
-            self._windows_mouse_hook = None
-            self._windows_hook_ready.clear()
+            self._stop_windows_hook_thread()
 
         for attr in ("_keyboard_listener", "_mouse_listener"):
             listener = getattr(self, attr)
@@ -456,8 +466,11 @@ class MacroRecorder:
                 user32.UnhookWindowsHookEx(mouse_hook)
             self._windows_hook_ready.clear()
 
-    def _process_key(self, timestamp: float, vk: int, pressed: bool):
-        name = self._windows_vk_name(vk) if self._windows else None
+    def _process_key(self, timestamp: float, vk, pressed: bool):
+        if isinstance(vk, int):
+            name = self._windows_vk_name(vk)
+        else:
+            name = self._normalize_key_name(str(vk))
         if name is None:
             return
         if pressed:
