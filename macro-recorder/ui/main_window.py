@@ -88,24 +88,34 @@ class MainWindow(QMainWindow):
         self._countdown_timer.timeout.connect(self._countdown_tick)
 
         settings = QSettings("Lxkgit", "MacroRecorder")
-        self.record_hotkey = str(settings.value("record_hotkey", "F8"))
-        self.stop_hotkey = str(settings.value("stop_hotkey", "F9"))
+        self.record_hotkey = str(settings.value("record_hotkey", "Alt+F8"))
+        self.stop_hotkey = str(settings.value("stop_hotkey", "Alt+F9"))
         self.shared_hotkey = False
-        self.play_pause_hotkey = str(settings.value("play_pause_hotkey", "F10"))
-        self.stop_playback_hotkey = str(settings.value("stop_playback_hotkey", "F11"))
+        self.play_pause_hotkey = str(settings.value("play_pause_hotkey", "Alt+F10"))
+        self.stop_playback_hotkey = str(settings.value("stop_playback_hotkey", "Alt+F11"))
         self.record_countdown = int(settings.value("record_countdown", 3))
 
-        old_defaults = (
-            self.record_hotkey.lower().replace(" ", "") == "f8"
-            and self.stop_hotkey.lower().replace(" ", "") == "shift+f8"
-            and self.play_pause_hotkey.lower().replace(" ", "") == "f9"
-            and self.stop_playback_hotkey.lower().replace(" ", "") == "f10"
+        saved_hotkeys = (
+            self.record_hotkey.lower().replace(" ", ""),
+            self.stop_hotkey.lower().replace(" ", ""),
+            self.play_pause_hotkey.lower().replace(" ", ""),
+            self.stop_playback_hotkey.lower().replace(" ", ""),
+        )
+        old_defaults = saved_hotkeys in (
+            ("f8", "shift+f8", "f9", "f10"),
+            ("f8", "f9", "f10", "f11"),
         )
         if settings.value("shared_hotkey", False, type=bool) or old_defaults:
-            self.record_hotkey = "F8"
-            self.stop_hotkey = "F9"
-            self.play_pause_hotkey = "F10"
-            self.stop_playback_hotkey = "F11"
+            self.record_hotkey = "Alt+F8"
+            self.stop_hotkey = "Alt+F9"
+            self.play_pause_hotkey = "Alt+F10"
+            self.stop_playback_hotkey = "Alt+F11"
+            settings.setValue("record_hotkey", self.record_hotkey)
+            settings.setValue("stop_hotkey", self.stop_hotkey)
+            settings.setValue("play_pause_hotkey", self.play_pause_hotkey)
+            settings.setValue("stop_playback_hotkey", self.stop_playback_hotkey)
+            settings.setValue("shared_hotkey", False)
+            settings.sync()
 
         self.recorder = MacroRecorder(self.event_signal.emit)
         self.player = MacroPlayer(self.progress_signal.emit, self.state_signal.emit)
